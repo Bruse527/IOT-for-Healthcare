@@ -1,8 +1,4 @@
-/**
- * @OnlyCurrentDoc
- * GAS 數據收集器模組：將原始事件或狀態紀錄寫入 Device_Data 分頁。
- * 欄位順序：Timestamp | Data_Type | Payload
- */
+
 
 const DEVICE_SHEET_NAME = "Device_Data";
 
