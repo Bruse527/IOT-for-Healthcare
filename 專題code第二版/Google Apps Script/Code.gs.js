@@ -1,5 +1,5 @@
 /*************************************************
- * HeartCare 系統 - Code.gs (核心入口與商業邏輯)
+ * HeartCare 系統 - Code.gs 
  * 對應分頁：
  * 1. SensorDataLog
  * 2. MedicationSchedule
@@ -12,7 +12,7 @@
 // 全域配置 
 // =========================================
 const SHEET_ID = "1YGpMl0RqhJNAxfdQ9QuZkhAOlzioX8d88uvGhBgaelQ";
-const LINE_CHANNEL_ACCESS_TOKEN = "請替換為您重新發行的_LINE_CHANNEL_ACCESS_TOKEN";
+const LINE_CHANNEL_ACCESS_TOKEN = "Vl/wV1ayocdRcMmc/KZuNnLINko1ZpJRqJwZBFOycPlUCZBvI+NLB7NyR/8eGrud+rpSwaj2lUpIN9QqTcNXrs tNxZnU1iu0Ls+lvQnXMxQ/XTwj8KnlqN4ZD93/3HVOvDMba6DnFuKgOy81F5pvzQdB04t89/1O/w1cDnyilFU=";
 
 const DEFAULT_DEVICE_ID = "HeartCare_ESP32_01";
 
