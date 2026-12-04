@@ -6,7 +6,7 @@
 // 1. OLED 圖案出現次數記憶測驗
 // 2. 單一按鈕：短按啟動/計數、長按確認
 // 3. 超音波自動偵測靠近 (持續 3 秒自動觸發生理量測 + 30 秒冷卻防呆)
-// 4. MAX30100 心率 / 血氧量測
+// 4. M5Stack MAX30100 心率 / 血氧量測
 // 5. DHT22 溫濕度監測
 // 6. 光敏感測器 & 蜂鳴器異常提醒
 // 7. Preferences 用藥設定儲存 & LittleFS 日誌與離線事件佇列
@@ -42,7 +42,7 @@ const char* WIFI_SSID = "YOUR_WIFI_SSID";
 const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
 
 const char* GAS_URL =
-    "https://script.google.com/macros/s/請替換為重新部署後的_GAS_DEPLOYMENT_ID/exec";
+    "https://script.google.com/macros/s/AKfycbygr6PqB0pcvNPNydvaod6PsVclK8OMXc6TIEVlajh5c8zCgYBC98gAM_9-BubWrw/exec";
 
 const bool CLOUD_ENABLED = true;
 
