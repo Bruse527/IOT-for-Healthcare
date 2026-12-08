@@ -117,6 +117,12 @@ unsigned long lastPeriodicReportTime = 0;
 unsigned long lastPresenceEndTime = 0;
 bool presenceCooldownActive = false;
 
+unsigned long lastQueueDisplayRefresh = 0;
+
+const unsigned long QUEUE_DISPLAY_REFRESH_INTERVAL = 2000;
+
+int cachedPendingCount = 0;
+
 // ============================================================================
 // 07 & 08. SYSTEM & SAFETY FSM STATES
 // ============================================================================
@@ -404,6 +410,21 @@ public:
         if (error || !doc.is<JsonArray>()) return false;
         return doc.as<JsonArray>().size() > 0;
     }
+
+    int getPendingCount() {
+        if (!littleFSReady) return 0;
+
+        File file = LittleFS.open(QUEUE_FILE_PATH, "r");
+        if (!file) return 0;
+
+        DynamicJsonDocument doc(12288);
+        DeserializationError error = deserializeJson(doc, file);
+        file.close();
+
+        if (error || !doc.is<JsonArray>()) return 0;
+
+        return doc.as<JsonArray>().size();
+}
 };
 
 StorageManager storageManager;
@@ -1052,54 +1073,91 @@ void updateSafetyFSM() {
 // ============================================================================
 // 24 & 25. BUZZER & OLED STATUS DISPLAY
 // ============================================================================
-void updateBuzzer() {
-    if (currentSafetyState == ALERTING) return;
-
-    if (temperatureAlert) {
-        // 間歇鳴叫：每 2 秒響 0.3 秒，降低長鳴干擾
-        bool beepOn = (millis() % 2000) < 300;
-        setBuzzer(beepOn);
-        return;
-    }
-
-    setBuzzer(false);
-}
-
 void updateStatusDisplay() {
     if (!displayReady) return;
-    if (millis() - lastDisplayUpdateTime < DISPLAY_UPDATE_INTERVAL) return;
+
+    if (millis() - lastDisplayUpdateTime <
+        DISPLAY_UPDATE_INTERVAL) return;
+
     lastDisplayUpdateTime = millis();
 
+    // 只在待機狀態顯示儀表板
     if (currentSafetyState != STANDBY) return;
+
+    // 每 2 秒更新一次離線佇列數量
+    if (millis() - lastQueueDisplayRefresh >=
+        QUEUE_DISPLAY_REFRESH_INTERVAL) {
+
+        lastQueueDisplayRefresh = millis();
+        cachedPendingCount = storageManager.getPendingCount();
+    }
+
+    // Wi-Fi 狀態
+    bool wifiConnected = (WiFi.status() == WL_CONNECTED);
+
+    // 系統狀態
+    const char* statusText = "IDLE";
+
+    if (temperatureAlert) {
+        statusText = "TEMP HIGH";
+    } 
+    else if (presenceCooldownActive) {
+        statusText = "COOLDOWN";
+    }
 
     display.clearDisplay();
     display.setTextColor(WHITE);
     display.setTextSize(1);
 
+    // 第 1 行：系統名稱與狀態
     display.setCursor(0, 0);
-    display.println("HeartCare Monitor");
+    display.print("HeartCare ");
+    display.println(statusText);
 
-    display.setCursor(0, 13);
-    if (temperatureAlert) {
-        display.println("WARNING: TEMP HIGH");
-    } else if (presenceCooldownActive) {
-        display.println("Status: COOLDOWN");
-    } else {
-        display.println("Status: IDLE");
-    }
+    // 第 2 行：Wi-Fi 與離線佇列
+    display.setCursor(0, 11);
+    display.print("WiFi:");
+    display.print(wifiConnected ? "ON" : "OFF");
 
-    display.setCursor(0, 27);
+    display.print(" Q:");
+    display.print(cachedPendingCount);
+    display.print("/15");
+
+    // 第 3 行：溫度與濕度
+    display.setCursor(0, 22);
+
     if (!isnan(latestTempC)) {
-        display.printf("T:%.1fC H:%.0f%%", latestTempC, latestHumidity);
+        display.printf("T:%.1fC ", latestTempC);
     } else {
-        display.println("T:--.-C H:--%");
+        display.print("T:--.-C ");
     }
 
-    display.setCursor(0, 41);
-    display.printf("HR:%.0f SpO2:%.0f", latestHeartRate, latestSpO2);
+    if (!isnan(latestHumidity)) {
+        display.printf("H:%.0f%%", latestHumidity);
+    } else {
+        display.print("H:--%");
+    }
 
+    // 第 4 行：心率與血氧
+    display.setCursor(0, 33);
+
+    display.printf("HR:%.0f SpO2:%.0f",
+                   latestHeartRate,
+                   latestSpO2);
+
+    // 第 5 行：光線數值
+    display.setCursor(0, 44);
+    display.printf("Light:%d", latestLightRaw);
+
+    // 第 6 行：超音波距離
     display.setCursor(0, 55);
-    display.println("Btn:Quiz | Near:Check");
+
+    if (latestDistanceCm > 0) {
+        display.printf("Dist:%ld cm", latestDistanceCm);
+    } else {
+        display.print("Dist:--");
+    }
+
     display.display();
 }
 
