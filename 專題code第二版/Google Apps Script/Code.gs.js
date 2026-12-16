@@ -11,8 +11,8 @@
 // =========================================
 // 全域配置 
 // =========================================
-const SHEET_ID = "1YGpMl0RqhJNAxfdQ9QuZkhAOlzioX8d88uvGhBgaelQ";
-const LINE_CHANNEL_ACCESS_TOKEN = "Vl/wV1ayocdRcMmc/KZuNnLINko1ZpJRqJwZBFOycPlUCZBvI+NLB7NyR/8eGrud+rpSwaj2lUpIN9QqTcNXrs tNxZnU1iu0Ls+lvQnXMxQ/XTwj8KnlqN4ZD93/3HVOvDMba6DnFuKgOy81F5pvzQdB04t89/1O/w1cDnyilFU=";
+const SHEET_ID = "XXXXXXXXXXXXXXX";
+const LINE_CHANNEL_ACCESS_TOKEN = "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX";
 
 const DEFAULT_DEVICE_ID = "HeartCare_ESP32_01";
 
@@ -197,7 +197,40 @@ const MedicationConfigManager = {
 
     return matched;
   },
+  /**
+   * 自動打卡長輩今日尚未服用的第一筆藥物
+   */
+  logNextPendingDrug: function() {
+    const daily = this.getDailyIntake();
+    // 篩選出今天還沒吃的藥
+    const pendingDrugs = daily.filter(d => !d.isTaken);
+    
+    if (pendingDrugs.length === 0) {
+      // 如果今天都吃完了，預設抓第一筆
+      return daily.length > 0 ? this.logIntake(daily[0].id) : null;
+    }
 
+    // 取得目前的時分 (例如 "12:30")
+    const now = new Date();
+    const currentMinutes = now.getHours() * 60 + now.getMinutes();
+
+    // 尋找時間跟目前時間「最接近」的待服藥品
+    let closestDrug = pendingDrugs[0];
+    let minDiff = 99999;
+
+    pendingDrugs.forEach(drug => {
+      const parts = drug.scheduledTime.split(":");
+      const drugMinutes = parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10);
+      const diff = Math.abs(currentMinutes - drugMinutes);
+      
+      if (diff < minDiff) {
+        minDiff = diff;
+        closestDrug = drug;
+      }
+    });
+
+    return this.logIntake(closestDrug.id);
+  },
   getDailyIntake: function() {
     const drugs = this.listAllDrugs(false);
     const ss = SpreadsheetApp.openById(SHEET_ID);
@@ -328,18 +361,59 @@ function handleSensorData(rawData) {
   // 寫入 SensorDataLog
   saveSensorData(data);
 
-  // periodic_status 僅記錄環境與最後數值，不重複對舊心率/血氧發送異常警報
-  const isPeriodic = (data.event_type === "periodic_status");
-  if (!isPeriodic) {
-    checkHeartRateAbnormal(data);
-    checkSpo2Abnormal(data);
+  // 處理實體裝置服藥打卡
+  if (data.event_type === "medication_taken") {
+    let logged = null;
+    try {
+      logged = MedicationConfigManager.logNextPendingDrug();
+    } catch (err) {
+      Logger.log("logNextPendingDrug error: " + err.toString());
+    }
+
+    const timeStr = Utilities.formatDate(data.timestamp, "GMT+8", "yyyy/MM/dd HH:mm:ss");
+    const ss = SpreadsheetApp.openById(SHEET_ID);
+    const logSheet = ss.getSheetByName("MedicationLog");
+
+    if (logged) {
+      // 成功抓到排程藥物
+      sendLineAlert(`【💊 長者服藥打卡通知】\n長者已透過實體裝置完成服藥確認！\n藥品：${logged.drugName} (${logged.dosage})\n打卡時間：${timeStr}`);
+      saveAlertLog(data.timestamp, data.deviceId, "MED_TAKEN_DEVICE", `實體裝置打卡：${logged.drugName}`);
+    } else if (logSheet) {
+      // 萬一排程表空了或找不到，強制寫入一筆基本打卡紀錄，絕不讓表格空著！
+      const dateStr = Utilities.formatDate(data.timestamp, "GMT+8", "yyyy-MM-dd");
+      logSheet.appendRow([data.timestamp, "'" + dateStr, "M000", "一般常規藥品", "TAKEN"]);
+      sendLineAlert(`【💊 長者服藥打卡通知】\n長者已透過實體裝置完成服藥確認！\n時間：${timeStr}`);
+      saveAlertLog(data.timestamp, data.deviceId, "MED_TAKEN_DEVICE", `實體裝置打卡（預設常規藥）`);
+    }
   }
 
-  checkTemperatureAbnormal(data);
+  // 更新設備最後在線時間 (給心跳守門用)
+  PropertiesService.getScriptProperties().setProperty("LAST_DEVICE_SEEN", new Date().toISOString());
+
+  // 【省流關鍵】拔除普通環境警告，僅針對「生命體徵異常」發送 Push
+  const isPeriodic = (data.event_type === "periodic_status");
+  if (!isPeriodic) {
+    // 嚴格心率異常判定 (例如心率低於 50 或大於 120 才算重大異常，避免一般運動誤報)
+    if (data.heartRate > 0 && (data.heartRate < 50 || data.heartRate > 120)) {
+      if (canTriggerAlert("CRITICAL_HR")) {
+        sendLineAlert(`【🚨 緊急心率異常】\n長者心率達 ${data.heartRate} BPM！請立即關心。`);
+        saveAlertLog(data.timestamp, data.deviceId, "CRITICAL_HR", `心率異常：${data.heartRate}`);
+      }
+    }
+    // 血氧危險判定 (< 90%)
+    if (data.spo2 > 0 && data.spo2 < SPO2_DANGER) {
+      if (canTriggerAlert("CRITICAL_SPO2")) {
+        sendLineAlert(`【🚨 緊急血氧過低】\n長者血氧降至 ${data.spo2}%！請注意。`);
+        saveAlertLog(data.timestamp, data.deviceId, "CRITICAL_SPO2", `血氧危險：${data.spo2}%`);
+      }
+    }
+  }
+
+  // 測驗失敗與未回應事件
   checkQuizAbnormal(data);
 
   return ContentService
-    .createTextOutput(JSON.stringify({ status: "success", message: "Sensor data processed." }))
+    .createTextOutput(JSON.stringify({ status: "success" }))
     .setMimeType(ContentService.MimeType.JSON);
 }
 
@@ -366,6 +440,12 @@ function saveSensorData(data) {
     data.battery,
     data.event_type
   ]);
+PropertiesService
+  .getScriptProperties()
+  .setProperty(
+    "LAST_DEVICE_SEEN",
+    new Date().toISOString()
+  );
 }
 
 // =========================================
@@ -409,13 +489,20 @@ function validateSensorData(data) {
 }
 
 function checkHeartRateAbnormal(data) {
-  if (data.heartRate <= 0) return;
+  // 1. 防呆過濾：若心率為 0、小於 40、大於 200，或者明顯是開機暫態浮點數，直接略過不報警
+  if (!data.heartRate || data.heartRate <= 0 || data.heartRate < 40 || data.heartRate > 200) {
+    return;
+  }
 
   let msg = null;
-  if (data.heartRate < HEART_RATE_MIN) {
-    msg = `心率過低：${data.heartRate} BPM`;
-  } else if (data.heartRate > HEART_RATE_MAX) {
-    msg = `心率過高：${data.heartRate} BPM`;
+  // 將高標從原本的 100 稍微放寬至 110 或 120，避免正常人稍微活動或剛坐下時心率 105 就狂發 LINE
+  const REAL_HR_MAX = 120; 
+  const REAL_HR_MIN = 50;
+
+  if (data.heartRate < REAL_HR_MIN) {
+    msg = `心率過低：${Math.round(data.heartRate)} BPM`;
+  } else if (data.heartRate > REAL_HR_MAX) {
+    msg = `心率過高：${Math.round(data.heartRate)} BPM`;
   }
 
   if (msg && canTriggerAlert("HIGH_LOW_HR")) {
@@ -454,18 +541,45 @@ function checkTemperatureAbnormal(data) {
     }
   }
 }
+// 異常判斷常數區塊可以加上這行 (若還沒加的話)：
+const QUIZ_SLOW_THRESHOLD_MS = 15000; // 認知測驗反應時間超過 15 秒判定為偏慢
 
 function checkQuizAbnormal(data) {
-  if (data.event_type === "memory_quiz" && data.quizCorrect === false) {
-    const msg = `記憶測驗未通過 (作答: ${data.userAnswer} / 正確: ${data.correctAnswer})`;
+  // 1. 檢查記憶測驗事件 (event_type 為 memory_quiz)
+  if (data.event_type === "memory_quiz") {
+    const reactionSec = (data.quizReactionMs / 1000).toFixed(1);
+    
+    // 狀況 A：記憶測驗答錯
+    if (data.quizCorrect === false) {
+      const msg = `記憶測驗未通過 (作答: ${data.userAnswer} / 正確: ${data.correctAnswer} | 耗時: ${reactionSec}秒)`;
+      const timeStr = Utilities.formatDate(data.timestamp, "GMT+8", "yyyy/MM/dd HH:mm:ss");
+      
+      if (canTriggerAlert("QUIZ_FAILED")) {
+        sendLineAlert(`【⚠️ 認知測驗未通過】\n設備：${data.deviceId}\n${msg}\n時間：${timeStr}\n\n👉 提示：建議關注長者近期記憶力與精神狀態趨勢。`);
+        saveAlertLog(data.timestamp, data.deviceId, "QUIZ_FAILED", msg);
+      }
+    } 
+    // 狀況 B：雖然答對了，但作答反應時間過慢（例如大於 15 秒），可能暗示精神狀況不佳或認知退化趨勢
+    else if (data.quizReactionMs > QUIZ_SLOW_THRESHOLD_MS) {
+      const msg = `記憶測驗雖通過，但反應時間過慢 (耗時: ${reactionSec}秒，超過 15 秒閾值)`;
+      const timeStr = Utilities.formatDate(data.timestamp, "GMT+8", "yyyy/MM/dd HH:mm:ss");
+      
+      if (canTriggerAlert("QUIZ_SLOW")) {
+        saveAlertLog(data.timestamp, data.deviceId, "QUIZ_SLOW_WARNING", msg);
+        // 這屬於輕度預警，我們可以選擇寫入 AlertLog 但不頻繁 Push LINE，或者發送簡短提示
+        Logger.log("[Cognitive Warning] " + msg);
+      }
+    }
+  } 
+  // 2. 檢查使用者超時未回應事件
+  else if (data.event_type === "no_response") {
+    const msg = "使用者安全確認超時未回應（未在 30 秒內完成測驗）";
     const timeStr = Utilities.formatDate(data.timestamp, "GMT+8", "yyyy/MM/dd HH:mm:ss");
-    sendLineAlert(`【⚠️ HeartCare 測驗事件】\n設備：${data.deviceId}\n${msg}\n時間：${timeStr}`);
-    saveAlertLog(data.timestamp, data.deviceId, "QUIZ_FAILED", msg);
-  } else if (data.event_type === "no_response") {
-    const msg = "使用者安全確認超時未回應";
-    const timeStr = Utilities.formatDate(data.timestamp, "GMT+8", "yyyy/MM/dd HH:mm:ss");
-    sendLineAlert(`【🚨 HeartCare 緊急通知】\n設備：${data.deviceId}\n${msg}\n時間：${timeStr}`);
-    saveAlertLog(data.timestamp, data.deviceId, "NO_RESPONSE", msg);
+    
+    if (canTriggerAlert("NO_RESPONSE")) {
+      sendLineAlert(`【🚨 緊急通知：平安確認未回應】\n設備：${data.deviceId}\n${msg}\n時間：${timeStr}\n\n👉 請照護者立即電話聯繫長輩確認安全！`);
+      saveAlertLog(data.timestamp, data.deviceId, "NO_RESPONSE", msg);
+    }
   }
 }
 
@@ -652,3 +766,104 @@ function testSensorData() {
   };
   handleSensorData(fake);
 }
+function checkDeviceOffline() {
+  const props = PropertiesService.getScriptProperties();
+  const lastSeen = props.getProperty("LAST_DEVICE_SEEN");
+
+  if (!lastSeen) return;
+
+  const diff = (Date.now() - new Date(lastSeen).getTime()) / 1000 / 60;
+  const alerted = props.getProperty("OFFLINE_ALERT");
+
+  // 若超過 10 分鐘且尚未發過警報
+  if (diff > 10 && alerted !== "1") {
+    sendLineAlert(
+      "⚠️ 設備失聯超過10分鐘\n\n" +
+      "可能原因：\n" +
+      "• Wi‑Fi 斷線\n" +
+      "• 停電\n" +
+      "• ESP32 異常\n\n" +
+      "請照護者撥打電話確認長輩安全。"
+    );
+
+    saveAlertLog(
+      new Date(),
+      DEFAULT_DEVICE_ID,
+      "DEVICE_OFFLINE",
+      "設備失聯超過10分鐘"
+    );
+
+    props.setProperty("OFFLINE_ALERT", "1");
+  }
+
+  // 只要網路恢復、時間差小於 10 分鐘，自動清除警報旗標，下次斷網才能再次發報！
+  if (diff <= 10) {
+    props.deleteProperty("OFFLINE_ALERT");
+  }
+}
+function testMedicationTaken() {
+  const ss = SpreadsheetApp.openById(SHEET_ID);
+  Logger.log("找到 MedicationSchedule? " + !!ss.getSheetByName("MedicationSchedule"));
+  Logger.log("找到 MedicationLog? " + !!ss.getSheetByName("MedicationLog"));
+
+  handleSensorData({
+    deviceId: DEFAULT_DEVICE_ID,
+    heartRate: 0,
+    spo2: 0,
+    temperature: 28.5,
+    humidity: 60,
+    lightLevel: 500,
+    distanceCm: 50,
+    quizCorrect: false,
+    userAnswer: 0,
+    correctAnswer: 0,
+    battery: 100,
+    event_type: "medication_taken"
+  });
+}
+function createHeartRateChart() {
+
+  const ss =
+    SpreadsheetApp.openById(SHEET_ID);
+
+  const sheet =
+    ss.getSheetByName("SensorDataLog");
+
+  const values =
+    sheet.getDataRange().getValues();
+
+  const labels = [];
+  const hr = [];
+
+  const start =
+    Math.max(1, values.length - 20);
+
+  for (let i = start; i < values.length; i++) {
+
+    labels.push(
+      Utilities.formatDate(
+        new Date(values[i][0]),
+        Session.getScriptTimeZone(),
+        "HH:mm"
+      )
+    );
+
+    hr.push(values[i][2]); // HR欄
+  }
+
+  const chart = {
+    type: "line",
+    data: {
+      labels: labels,
+      datasets: [{
+        label: "Heart Rate",
+        data: hr,
+        borderColor: "red",
+        fill: false
+      }]
+    }
+  };
+
+  return "https://quickchart.io/chart?c=" +
+         encodeURIComponent(JSON.stringify(chart));
+} 
