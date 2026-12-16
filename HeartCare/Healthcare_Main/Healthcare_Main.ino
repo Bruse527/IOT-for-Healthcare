@@ -1073,62 +1073,75 @@ void openMenuFromInterrupt() {
 }
 
 void handleStandbyButton() {
-    // 處理短按事件：切換選單或移動游標
+    // -------------------------------------------------------------
+    // 1. 短按事件：負責在主畫面開選單、在選單內往下移動游標
+    // -------------------------------------------------------------
     if (shortPressEvent) {
         shortPressEvent = false;
         lastButtonActionTime = millis();
         lastMenuActivityTime = millis();
-        lastDisplayUpdateTime = 0;
+        lastDisplayUpdateTime = 0; // 強制立刻重新整理畫面
+
+        Serial.printf("[BTN_DEBUG] 收到短按事件！當前頁面: %d, 游標: %d\n", currentStandbyPage, menuCursor);
 
         if (currentStandbyPage == PAGE_HOME) {
             currentStandbyPage = PAGE_MENU;
             menuCursor = 0;
-            Serial.printf("[Menu] 進入選單 -> 索引 %d : %s\n", menuCursor, MENU_ITEMS[menuCursor]);
-        } else if (currentStandbyPage == PAGE_MENU) {
+            Serial.println("[Menu] 從首頁切換進【功能選單】");
+        } 
+        else if (currentStandbyPage == PAGE_MENU) {
             menuCursor = (menuCursor + 1) % MENU_ITEM_COUNT;
-            Serial.printf("[Menu] 游標移動 -> 索引 %d : %s\n", menuCursor, MENU_ITEMS[menuCursor]);
-        } else {
+            Serial.printf("[Menu] 選單往下移動，目前游標指向: %d (%s)\n", menuCursor, MENU_ITEMS[menuCursor]);
+        } 
+        else {
+            // 如果在環境頁或網路頁，短按直接退回選單
             currentStandbyPage = PAGE_MENU;
-            Serial.println("[Menu] 返回選單");
+            Serial.println("[Menu] 從子頁面返回【功能選單】");
         }
         return;
     }
 
-    // 處理長按事件：確認執行或啟動功能
+    // -------------------------------------------------------------
+    // 2. 長按事件 (超過 2 秒)：負責確認執行反白選中的功能
+    // -------------------------------------------------------------
     if (longPressEvent) {
         longPressEvent = false;
         lastButtonActionTime = millis();
         lastMenuActivityTime = millis();
         lastDisplayUpdateTime = 0;
 
+        Serial.printf("[BTN_DEBUG] 收到長按事件！當前頁面: %d, 游標: %d\n", currentStandbyPage, menuCursor);
+
         if (currentStandbyPage == PAGE_HOME) {
             Serial.println("[Menu] 首頁長按 -> 啟動平安測驗");
             startSafetyCheck();
-        } else if (currentStandbyPage == PAGE_MENU) {
-            Serial.printf("[Menu] 長按確認執行項目索引 %d -> %s\n", menuCursor, MENU_ITEMS[menuCursor]);
+        } 
+        else if (currentStandbyPage == PAGE_MENU) {
+            Serial.printf("[Menu] 執行選單項目 [%d] -> %s\n", menuCursor, MENU_ITEMS[menuCursor]);
             switch (menuCursor) {
                 case 0: 
-                    currentStandbyPage = PAGE_HOME; 
+                    currentStandbyPage = PAGE_HOME; // 1. 監測主畫面
                     break;
                 case 1: 
-                    startSafetyCheck(); 
+                    startSafetyCheck();             // 2. 平安測驗
                     break;
                 case 2: 
-                    startVitalCheckOnly(); 
+                    startVitalCheckOnly();          // 3. 心率血氧
                     break;
                 case 3: 
-                    handleMedicationCheckin(); // 服藥打卡
+                    handleMedicationCheckin();      // 4. 服藥打卡
                     break;
                 case 4: 
-                    currentStandbyPage = PAGE_ENV; // 室內環境
+                    currentStandbyPage = PAGE_ENV;  // 5. 室內環境
                     break;
                 case 5: 
-                    currentStandbyPage = PAGE_NET; // 網路狀態
+                    currentStandbyPage = PAGE_NET;  // 6. 網路狀態
                     break;
             }
-        } else if (currentStandbyPage == PAGE_ENV || currentStandbyPage == PAGE_NET) {
+        } 
+        else if (currentStandbyPage == PAGE_ENV || currentStandbyPage == PAGE_NET) {
             currentStandbyPage = PAGE_HOME;
-            Serial.println("[Menu] 返回首頁");
+            Serial.println("[Menu] 子頁面長按 -> 返回主畫面");
         }
         return;
     }
