@@ -53,9 +53,9 @@ const bool PASSIVE_BUZZER = false;
 
 // 超音波偵測靠近、量測穩定時間與定時上報設定
 const long PRESENCE_THRESHOLD_CM = 25;                 // 靠近門檻改為 25 公分，避免桌面雜物誤觸
-const unsigned long PRESENCE_CONFIRM_MS = 3000;        // 持續靠近 3 秒觸發
+const unsigned long PRESENCE_CONFIRM_MS = 5000;        // 持續靠近 5 秒觸發
 const unsigned long PRESENCE_COOLDOWN_MS = 30000;      // 量測後冷卻 30 秒
-const unsigned long VITAL_STABILIZE_MS = 3000;         // 量測前 3 秒穩定採樣期
+const unsigned long VITAL_STABILIZE_MS = 5000;         // 量測前 5 秒穩定採樣期
 const unsigned long PERIODIC_REPORT_INTERVAL = 60000;  // 定時上報間隔 (60 秒)
 const int MAX_UPLOAD_RETRIES = 5;                      // 單筆離線事件最多重試 5 次
 
@@ -1314,8 +1314,8 @@ void handleVitalMeasurement() {
 
     unsigned long elapsed = millis() - stateStartTime;
 
-    // 前 2 秒穩定準備期，提示長輩放好手指
-    if (elapsed < 2000) {
+    // 前 5 秒穩定準備期，提示長輩放好手指
+    if (elapsed < 5000) {
         validVitalCount = 0;
         currentMeasuringHr = 0;
         currentMeasuringSpo2 = 0;
@@ -1325,7 +1325,7 @@ void handleVitalMeasurement() {
         u8g2.setForegroundColor(WHITE);
         u8g2.setCursor(4, 18); u8g2.print("请将手指轻放在");
         u8g2.setCursor(4, 36); u8g2.print("心率感测红光处");
-        u8g2.setCursor(4, 54); u8g2.print("轻贴即可 请勿死压");
+        u8g2.setCursor(4, 54); u8g2.print("轻贴即可 请勿压死");
         display.display();
         return;
     }
