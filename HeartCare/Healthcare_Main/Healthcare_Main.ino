@@ -35,6 +35,7 @@
 
 #include <vector>
 #include <math.h>
+#include <time.h>
 
 // ============================================================================
 // 02. USER CONFIGURATION
@@ -180,7 +181,7 @@ bool quizTriggeredThisSession = false;
 bool presenceTriggeredThisSession = false;
 
 void transitionTo(SafetyState newState);
-
+void drawStandbyPageNow();
 // ============================================================================
 // 09. MEMORY QUIZ SETTINGS (7 個圖案、放慢節奏、3 秒倒數緩衝)
 // ============================================================================
@@ -221,9 +222,9 @@ bool patternVisible = false;
 // ============================================================================
 // 10. BUTTON CONTROL 
 // ============================================================================
-const int BUTTON_ACTIVE_STATE = HIGH; // 3 腳模組按下為 HIGH
-const unsigned long BUTTON_DEBOUNCE_MS = 40;
-const unsigned long BUTTON_LONG_PRESS_MS = 2000;
+const int BUTTON_ACTIVE_STATE = HIGH; // 3 腳按鍵模組按下為 HIGH
+const unsigned long BUTTON_DEBOUNCE_MS = 15;     // 消抖縮短至 15ms，提升靈敏度
+const unsigned long BUTTON_LONG_PRESS_MS = 1200;  // 長按時間縮短至 1.2 秒，更快觸發
 
 bool buttonRawState = LOW;
 bool buttonStableState = LOW;
@@ -478,37 +479,41 @@ void updateButton() {
 
     bool reading = digitalRead(BUTTON_PIN);
 
-    // 狀態改變時重置消抖計時器
+    // 只要讀到的電位跟上一次 raw 狀態不同，就重置消抖計時器
     if (reading != buttonRawState) {
         buttonDebounceTime = millis();
         buttonRawState = reading;
     }
 
-    // 超過消抖時間後確認穩態
+    // 超過 15ms 消抖時間，確認為穩定狀態
     if (millis() - buttonDebounceTime >= BUTTON_DEBOUNCE_MS) {
         if (reading != buttonStableState) {
             buttonStableState = reading;
 
             if (buttonStableState == BUTTON_ACTIVE_STATE) {
-                // 剛按下瞬間
+                // 【動作 A：剛按下】
                 buttonPressStartTime = millis();
                 longPressTriggered = false;
-            } else {
-                // 放開瞬間：若未觸發過長按，則判定為「短按」
+                Serial.println("[BTN] 按下...");
+            } 
+            else {
+                // 【動作 B：剛放開】
+                // 如果直到放開都還沒被判定為長按，那它就是漂亮的「短按」！
                 if (!longPressTriggered) {
                     shortPressEvent = true;
-                    Serial.println("[BTN] 偵測到短按 (Short Press)");
+                    Serial.println("[BTN] >>> 觸發短按！");
                 }
             }
         }
     }
 
-    // 檢查長按：按住不放超過 2 秒
+    // 【動作 C：按住不放中檢查長按】
+    // 只要壓著超過 1.2 秒，且還沒觸發過長按，就立刻標記長按
     if (buttonStableState == BUTTON_ACTIVE_STATE && !longPressTriggered &&
         millis() - buttonPressStartTime >= BUTTON_LONG_PRESS_MS) {
         longPressTriggered = true;
         longPressEvent = true;
-        Serial.println("[BTN] 偵測到長按 (Long Press)");
+        Serial.println("[BTN] >>> 觸發長按！");
     }
 }
 
@@ -887,50 +892,28 @@ void updateSensors() {
 }
 
 // ============================================================================
-// 22. WIFI MANAGEMENT
+// 22. WIFI MANAGEMENT (非阻塞連線，確保開機按鈕秒速響應)
 // ============================================================================
 void connectWiFi() {
     if (!CLOUD_ENABLED) {
         Serial.println("[WiFi] 雲端功能尚未啟用");
         return;
     }
-
     WiFi.mode(WIFI_STA);
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-    Serial.println("[WiFi] 正在連線...");
-
-    // 等待連線成功並立刻啟動 NTP 校時
-    unsigned long startAttemptTime = millis();
-
-    while (WiFi.status() != WL_CONNECTED &&
-           millis() - startAttemptTime < 10000) {
-
-        delay(500);
-        Serial.print(".");
-    }
-
-    if (WiFi.status() == WL_CONNECTED) {
-        Serial.println("\n[WiFi] 連線成功！");
-        initNtpTime();
-    } else {
-        Serial.println("\n[WiFi] 連線逾時，將於背景繼續嘗試");
-    }
-}   // ← connectWiFi() 在這裡結束
-
+    Serial.println("[WiFi] 背景連線中，系統保持高靈敏度...");
+}
 
 void updateWiFi() {
     if (!CLOUD_ENABLED) return;
-
-    if (millis() - lastWiFiCheckTime < WIFI_CHECK_INTERVAL)
-        return;
-
+    if (millis() - lastWiFiCheckTime < WIFI_CHECK_INTERVAL) return;
     lastWiFiCheckTime = millis();
 
-    if (WiFi.status() == WL_CONNECTED)
+    if (WiFi.status() == WL_CONNECTED) {
         return;
+    }
 
     Serial.println("[WiFi] 連線中斷，重新連線");
-
     WiFi.disconnect();
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
 }
@@ -945,14 +928,26 @@ void initNtpTime() {
     Serial.println("[NTP] 正在同步網路時間...");
 }
 
-// 取得格式化時間字串 (例如 "12:30" 或 "08:05")
 String getFormattedTime() {
-    struct tm timeinfo;
-    if(!getLocalTime(&timeinfo)){
-        return "--:--"; // 尚未同步到網路時間時的預設顯示
+
+    // 直接讀取系統時間，不使用會阻塞的 getLocalTime()
+    time_t now = time(nullptr);
+
+    // 尚未完成 NTP 同步，避免顯示錯誤時間
+    if (now < 1483228800) {
+        return "--:--";
     }
-    char timeStr[10];
+
+    struct tm timeinfo;
+
+    if (localtime_r(&now, &timeinfo) == nullptr) {
+        return "--:--";
+    }
+
+    char timeStr[6];
+
     strftime(timeStr, sizeof(timeStr), "%H:%M", &timeinfo);
+
     return String(timeStr);
 }
 // ============================================================================
@@ -1073,76 +1068,129 @@ void openMenuFromInterrupt() {
 }
 
 void handleStandbyButton() {
-    // -------------------------------------------------------------
-    // 1. 短按事件：負責在主畫面開選單、在選單內往下移動游標
-    // -------------------------------------------------------------
+
+    // =============================================================
+    // 1. 短按事件
+    // =============================================================
     if (shortPressEvent) {
+
         shortPressEvent = false;
+
         lastButtonActionTime = millis();
         lastMenuActivityTime = millis();
-        lastDisplayUpdateTime = 0; // 強制立刻重新整理畫面
 
-        Serial.printf("[BTN_DEBUG] 收到短按事件！當前頁面: %d, 游標: %d\n", currentStandbyPage, menuCursor);
+        Serial.println("[BTN_DEBUG] 捕獲短按事件！");
+        Serial.printf("[BTN_DEBUG] 目前頁面：%d\n", currentStandbyPage);
 
         if (currentStandbyPage == PAGE_HOME) {
+
+            // 首頁短按：直接進入功能選單
             currentStandbyPage = PAGE_MENU;
             menuCursor = 0;
-            Serial.println("[Menu] 從首頁切換進【功能選單】");
-        } 
-        else if (currentStandbyPage == PAGE_MENU) {
-            menuCursor = (menuCursor + 1) % MENU_ITEM_COUNT;
-            Serial.printf("[Menu] 選單往下移動，目前游標指向: %d (%s)\n", menuCursor, MENU_ITEMS[menuCursor]);
-        } 
-        else {
-            // 如果在環境頁或網路頁，短按直接退回選單
-            currentStandbyPage = PAGE_MENU;
-            Serial.println("[Menu] 從子頁面返回【功能選單】");
+
+            Serial.println("[Menu] 首頁 -> 進入功能選單");
+
         }
+        else if (currentStandbyPage == PAGE_MENU) {
+
+            // 選單短按：移動至下一個項目
+            menuCursor++;
+
+            if (menuCursor >= MENU_ITEM_COUNT) {
+                menuCursor = 0;
+            }
+
+            Serial.printf(
+                "[Menu] 游標移動至索引：%d (%s)\n",
+                menuCursor,
+                MENU_ITEMS[menuCursor]
+            );
+
+        }
+        else {
+
+            // 子頁面短按：返回功能選單
+            currentStandbyPage = PAGE_MENU;
+
+            Serial.println("[Menu] 子頁面 -> 返回功能選單");
+        }
+
+        // ★ 關鍵修改：直接繪製目前頁面
+        drawStandbyPageNow();
+
         return;
     }
 
-    // -------------------------------------------------------------
-    // 2. 長按事件 (超過 2 秒)：負責確認執行反白選中的功能
-    // -------------------------------------------------------------
+
+    // =============================================================
+    // 2. 長按事件
+    // =============================================================
     if (longPressEvent) {
+
         longPressEvent = false;
+
         lastButtonActionTime = millis();
         lastMenuActivityTime = millis();
-        lastDisplayUpdateTime = 0;
 
-        Serial.printf("[BTN_DEBUG] 收到長按事件！當前頁面: %d, 游標: %d\n", currentStandbyPage, menuCursor);
+        Serial.println("[BTN_DEBUG] 捕獲長按事件！");
 
         if (currentStandbyPage == PAGE_HOME) {
+
             Serial.println("[Menu] 首頁長按 -> 啟動平安測驗");
+
             startSafetyCheck();
-        } 
+
+        }
         else if (currentStandbyPage == PAGE_MENU) {
-            Serial.printf("[Menu] 執行選單項目 [%d] -> %s\n", menuCursor, MENU_ITEMS[menuCursor]);
+
+            Serial.printf(
+                "[Menu] 長按確認：索引 %d -> %s\n",
+                menuCursor,
+                MENU_ITEMS[menuCursor]
+            );
+
             switch (menuCursor) {
-                case 0: 
-                    currentStandbyPage = PAGE_HOME; // 1. 監測主畫面
+
+                case 0:
+                    currentStandbyPage = PAGE_HOME;
                     break;
-                case 1: 
-                    startSafetyCheck();             // 2. 平安測驗
+
+                case 1:
+                    startSafetyCheck();
                     break;
-                case 2: 
-                    startVitalCheckOnly();          // 3. 心率血氧
+
+                case 2:
+                    startVitalCheckOnly();
                     break;
-                case 3: 
-                    handleMedicationCheckin();      // 4. 服藥打卡
+
+                case 3:
+                    handleMedicationCheckin();
                     break;
-                case 4: 
-                    currentStandbyPage = PAGE_ENV;  // 5. 室內環境
+
+                case 4:
+                    currentStandbyPage = PAGE_ENV;
                     break;
-                case 5: 
-                    currentStandbyPage = PAGE_NET;  // 6. 網路狀態
+
+                case 5:
+                    currentStandbyPage = PAGE_NET;
                     break;
             }
-        } 
-        else if (currentStandbyPage == PAGE_ENV || currentStandbyPage == PAGE_NET) {
+        }
+        else if (
+            currentStandbyPage == PAGE_ENV ||
+            currentStandbyPage == PAGE_NET
+        ) {
+
             currentStandbyPage = PAGE_HOME;
+
             Serial.println("[Menu] 子頁面長按 -> 返回主畫面");
         }
+
+        // 如果仍在待機狀態，立即刷新畫面
+        if (currentSafetyState == STANDBY) {
+            drawStandbyPageNow();
+        }
+
         return;
     }
 }
@@ -1406,39 +1454,85 @@ void handleResultState() {
 void updateSafetyFSM() {
     switch (currentSafetyState) {
         case STANDBY:
-            if (presenceCooldownActive && (millis() - lastPresenceEndTime >= PRESENCE_COOLDOWN_MS)) {
-                presenceCooldownActive = false;
-                Serial.println("[FSM] 超音波靠近冷卻結束，恢復自動偵測");
-            }
 
-            if (currentStandbyPage != PAGE_HOME &&
-                (millis() - lastMenuActivityTime >= MENU_AUTO_RETURN_MS)) {
-                currentStandbyPage = PAGE_HOME;
-                lastDisplayUpdateTime = 0;
-                Serial.println("[Menu] 閒置逾時，自動返回首頁");
-            }
+    // =============================================================
+    // 1. 優先處理實體按鍵
+    // =============================================================
+    handleStandbyButton();
 
-            handleStandbyButton();
+    // 如果長按已經啟動測驗等功能，
+    // 就不再執行後面的首頁待機判斷
+    if (currentSafetyState != STANDBY) {
+        break;
+    }
 
-            // 在首頁每 0.5 秒更新一次超音波距離，避免停留在舊數值
-            if (currentSafetyState == STANDBY &&
-                currentStandbyPage == PAGE_HOME &&
-                (millis() - lastStandbyDistTime >= 500)) {
-                lastStandbyDistTime = millis();
-                latestDistanceCm = readUltrasoundCm();
-            }
 
-            // 只有在首頁、非冷卻期、且非按鈕 10 秒保護期內，才允許自動靠近觸發
-            if (currentSafetyState == STANDBY &&
-                currentStandbyPage == PAGE_HOME &&
-                !presenceCooldownActive &&
-                (lastButtonActionTime == 0 || (millis() - lastButtonActionTime >= BUTTON_PRESENCE_GRACE_MS)) &&
-                latestDistanceCm > 0 &&
-                latestDistanceCm <= PRESENCE_THRESHOLD_CM) {
-                Serial.printf("[FSM] STANDBY -> DETECTING_PRESENCE (Dist: %ld cm)\n", latestDistanceCm);
-                transitionTo(DETECTING_PRESENCE);
-            }
-            break;
+    // =============================================================
+    // 2. 超音波冷卻管理
+    // =============================================================
+    if (
+        presenceCooldownActive &&
+        (millis() - lastPresenceEndTime >= PRESENCE_COOLDOWN_MS)
+    ) {
+
+        presenceCooldownActive = false;
+
+        Serial.println("[FSM] 超音波靠近冷卻結束，恢復自動偵測");
+    }
+
+
+    // =============================================================
+    // 3. 選單閒置逾時
+    // =============================================================
+    if (
+        currentStandbyPage != PAGE_HOME &&
+        (millis() - lastMenuActivityTime >= MENU_AUTO_RETURN_MS)
+    ) {
+
+        currentStandbyPage = PAGE_HOME;
+        lastDisplayUpdateTime = 0;
+
+        Serial.println("[Menu] 閒置逾時，自動返回首頁");
+    }
+
+
+    // =============================================================
+    // 4. 首頁超音波距離更新
+    // =============================================================
+    if (
+        currentStandbyPage == PAGE_HOME &&
+        (millis() - lastStandbyDistTime >= 500)
+    ) {
+
+        lastStandbyDistTime = millis();
+
+        latestDistanceCm = readUltrasoundCm();
+    }
+
+
+    // =============================================================
+    // 5. 首頁靠近自動觸發
+    // =============================================================
+    if (
+        currentStandbyPage == PAGE_HOME &&
+        !presenceCooldownActive &&
+        (
+            lastButtonActionTime == 0 ||
+            (millis() - lastButtonActionTime >= BUTTON_PRESENCE_GRACE_MS)
+        ) &&
+        latestDistanceCm > 0 &&
+        latestDistanceCm <= PRESENCE_THRESHOLD_CM
+    ) {
+
+        Serial.printf(
+            "[FSM] STANDBY -> DETECTING_PRESENCE (Dist: %ld cm)\n",
+            latestDistanceCm
+        );
+
+        transitionTo(DETECTING_PRESENCE);
+    }
+
+    break;
 
         case DETECTING_PRESENCE:
             handleDetectingPresence();
@@ -1480,25 +1574,21 @@ void updateBuzzer() {
 
 void drawHomeScreen() {
     bool wifiConnected = (WiFi.status() == WL_CONNECTED);
-    String currentTime = getFormattedTime(); // 取得即時時分
+    String currentTime = getFormattedTime();
 
-    display.clearDisplay(); // ★ 每次繪製前強制清空緩衝區
+    display.clearDisplay();
     u8g2.setForegroundColor(WHITE);
 
-    // ----------------------------------------------------
     // 1. 頂部狀態列 (Y 軸 0 ~ 13)
-    // ----------------------------------------------------
     u8g2.setFont(u8g2_font_wqy12_t_gb2312a);
     u8g2.setCursor(0, 10);
-    u8g2.print("智慧照护");
+    u8g2.print("智慧照护"); // 4個字剛好，不超出邊界
 
-    u8g2.setCursor(56, 10);
+    u8g2.setCursor(58, 10);
     u8g2.printf("%s Q:%d", wifiConnected ? "在线" : "离线", cachedPendingCount);
-    display.drawFastHLine(0, 13, 128, WHITE); // 分隔線
+    display.drawFastHLine(0, 13, 128, WHITE);
 
-    // ----------------------------------------------------
     // 2. 中段左側：當前時間 (Y 軸 16 ~ 48)
-    // ----------------------------------------------------
     u8g2.setFont(u8g2_font_wqy12_t_gb2312a);
     u8g2.setCursor(2, 24);
     u8g2.print("当前时间");
@@ -1507,22 +1597,18 @@ void drawHomeScreen() {
     u8g2.setCursor(2, 47);
     u8g2.print(currentTime);
 
-    // ----------------------------------------------------
     // 3. 中段右側：室溫與濕度 (Y 軸 16 ~ 48)
-    // ----------------------------------------------------
     u8g2.setFont(u8g2_font_wqy12_t_gb2312a);
-    u8g2.setCursor(70, 26);
+    u8g2.setCursor(70, 24);
     if (!isnan(latestTempC)) u8g2.printf("室温:%.1fC", latestTempC);
     else u8g2.print("室温:--.-C");
 
-    u8g2.setCursor(70, 44);
+    u8g2.setCursor(70, 42);
     if (!isnan(latestHumidity)) u8g2.printf("湿度:%.0f%%", latestHumidity);
     else u8g2.print("湿度:--%");
 
-    // ----------------------------------------------------
     // 4. 底部提示列 (Y 軸 52 ~ 64)
-    // ----------------------------------------------------
-    display.drawFastHLine(0, 51, 128, WHITE); // 底部隔線
+    display.drawFastHLine(0, 51, 128, WHITE);
     u8g2.setFont(u8g2_font_wqy12_t_gb2312a);
 
     if (temperatureAlert) {
@@ -1532,14 +1618,14 @@ void drawHomeScreen() {
         u8g2.print("! 室内高温警报 !");
         u8g2.setForegroundColor(WHITE);
     } else if (presenceCooldownActive) {
-        u8g2.setCursor(8, 62);
+        u8g2.setCursor(2, 62);
         u8g2.print("冷却中   短按选单");
     } else {
-        u8g2.setCursor(10, 62);
-        u8g2.print("短按选单 长按测验");
+        u8g2.setCursor(2, 62);
+        u8g2.print("短按选单 长按测验"); // 縮短文字避免被右側切斷
     }
 
-    display.display(); // 統一推送畫面
+    display.display();
 }
 
 void drawMenuScreen() {
@@ -1594,7 +1680,51 @@ void drawMenuScreen() {
 
     display.display();
 }
+// =============================================================
+// 首頁短按優先處理
+// =============================================================
+void handleHomeShortPressPriority() {
 
+    if (!shortPressEvent) return;
+
+    Serial.printf(
+        "[HOME_PRIORITY] Safety=%d | Page=%d\n",
+        currentSafetyState,
+        currentStandbyPage
+    );
+
+    // 只有首頁短按才由這裡攔截
+    if (currentStandbyPage != PAGE_HOME) return;
+
+    // 僅允許待機或靠近偵測狀態
+    if (
+        currentSafetyState != STANDBY &&
+        currentSafetyState != DETECTING_PRESENCE
+    ) {
+        return;
+    }
+
+    // 消耗短按事件，避免其他函式重複處理
+    shortPressEvent = false;
+
+    lastButtonActionTime = millis();
+    lastMenuActivityTime = millis();
+
+    Serial.println("[HOME_PRIORITY] 首頁短按成功！");
+    Serial.println("[Menu] 強制進入功能選單");
+
+    // 切換至選單
+    openMenuFromInterrupt();
+
+    // 直接更新 OLED
+    if (displayReady) {
+        drawMenuScreen();
+    }
+
+    lastDisplayUpdateTime = millis();
+
+    Serial.println("[HOME_PRIORITY] 選單畫面已更新");
+}
 void drawEnvScreen() {
     display.clearDisplay();
     u8g2.setForegroundColor(WHITE);
@@ -1652,7 +1782,31 @@ void drawNetScreen() {
 
     display.display();
 }
+// 立即更新目前的待機畫面，不等待 300ms 更新週期
+void drawStandbyPageNow() {
+    if (!displayReady) return;
+    if (currentSafetyState != STANDBY) return;
 
+    switch (currentStandbyPage) {
+        case PAGE_HOME:
+            drawHomeScreen();
+            break;
+
+        case PAGE_MENU:
+            drawMenuScreen();
+            break;
+
+        case PAGE_ENV:
+            drawEnvScreen();
+            break;
+
+        case PAGE_NET:
+            drawNetScreen();
+            break;
+    }
+
+    lastDisplayUpdateTime = millis();
+}
 void updateStatusDisplay() {
     if (!displayReady) return;
     if (millis() - lastDisplayUpdateTime < DISPLAY_UPDATE_INTERVAL) return;
@@ -1754,6 +1908,9 @@ void setup() {
 
     connectWiFi();
 
+    // 啟動台灣時間 NTP 同步
+    initNtpTime();
+
     currentSystemState = STATE_IDLE;
     currentSafetyState = STANDBY;
     currentStandbyPage = PAGE_HOME;
@@ -1772,17 +1929,39 @@ void setup() {
 // 27. MAIN LOOP
 // ============================================================================
 void loop() {
-    if (poxReady) pox.update();
 
+    if (poxReady) {
+        pox.update();
+    }
+
+    // 1. 優先讀取按鍵
     updateButton();
+
+    // 2. 首頁短按最高優先權
+    handleHomeShortPressPriority();
+
+    // 3. 更新感測器
     updateSensors();
+
+    // 4. 更新安全狀態機
     updateSafetyFSM();
+
+    // 5. 更新蜂鳴器
     updateBuzzer();
+
+    // 6. 更新 OLED
     updateStatusDisplay();
+
+    // 7. Wi-Fi 管理
     updateWiFi();
+
+    // 8. 定時雲端上報
     updatePeriodicReport();
 
-    if (millis() - lastQueueCheckTime >= QUEUE_CHECK_INTERVAL) {
+    // 9. 離線事件補傳
+    if (
+        millis() - lastQueueCheckTime >= QUEUE_CHECK_INTERVAL
+    ) {
         lastQueueCheckTime = millis();
         processPendingQueue();
     }
