@@ -40,11 +40,11 @@
 // ============================================================================
 // 02. USER CONFIGURATION
 // ============================================================================
-const char* WIFI_SSID = "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXx";
-const char* WIFI_PASSWORD = "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX";
+const char* WIFI_SSID = "XXXXXXXXXXXXXXXXXXXXX";
+const char* WIFI_PASSWORD = "XXXXXXXXXXXXXXXXXXXXXXXX";
 
 const char* GAS_URL =
-    "https://script.google.com/macros/s/AKfycbygr6PqB0pcvNPNydvaod6PsVclK8OMXc6TIEVlajh5c8zCgYBC98gAM_9-BubWrw/exec";
+    "https://script.google.com/macros/s/AKfycbzaONYjx-l6aPnxj0OLxweQ3roGNDXS4ciMZk9Ds1Q7FJP38SEC42tP2wOMpzKTAebe/exec";
 
 const bool CLOUD_ENABLED = true;
 
@@ -1026,7 +1026,7 @@ void startVitalCheckOnly() {
 void handleMedicationCheckin() {
     Serial.println("[Medication] 長輩按下按鈕進行服藥打卡！");
 
-    // 嗶一聲，畫面上先顯示處理中
+    // 1. 嗶一聲，畫面上先顯示處理中
     setBuzzer(true); delay(80); setBuzzer(false);
     display.clearDisplay();
     u8g2.setFont(u8g2_font_wqy12_t_gb2312a);
@@ -1035,20 +1035,44 @@ void handleMedicationCheckin() {
     u8g2.setCursor(4, 45); u8g2.print("请稍候");
     display.display();
 
-    // 傳送打卡事件給雲端 GAS
-    createCloudEvent("medication_taken");
+    // 2. 建立打卡 JSON 封包
+    String payload = createEventPayload("medication_taken");
 
-    // 輕快雙聲嗶嗶，提示長輩打卡成功！
-    setBuzzer(true); delay(100); setBuzzer(false); delay(80);
-    setBuzzer(true); delay(100); setBuzzer(false);
+    // 3. 強制即時透過網路發送給 GAS 雲端
+    bool sendSuccess = false;
+    if (WiFi.status() == WL_CONNECTED) {
+        Serial.println("[Cloud] 正在強制即時上傳服藥打卡...");
+        sendSuccess = sendCloudPayload(payload);
+    } else {
+        Serial.println("[WiFi] 警告：目前無網路連線，無法即時上傳打卡！");
+    }
 
-    display.clearDisplay();
-    u8g2.setCursor(4, 18); u8g2.print("服药打卡成功!");
-    u8g2.setCursor(4, 36); u8g2.print("已为您记录时间");
-    u8g2.setCursor(4, 54); u8g2.print("家人已收到通知!");
-    display.display();
+    // 4. 依據發送結果給予長者不同的聲音回饋
+    if (sendSuccess) {
+        // 成功：輕快雙聲嗶嗶
+        setBuzzer(true); delay(100); setBuzzer(false); delay(80);
+        setBuzzer(true); delay(100); setBuzzer(false);
 
-    delay(2000); // 停留 2 秒讓長者看清畫面
+        display.clearDisplay();
+        u8g2.setCursor(4, 18); u8g2.print("服药打卡成功!");
+        u8g2.setCursor(4, 36); u8g2.print("已为您记录时间");
+        u8g2.setCursor(4, 54); u8g2.print("家人已收到通知!");
+        display.display();
+    } else {
+        // 失敗或沒網路：低音長嗶一聲提示（並存入離線佇列備用）
+        storageManager.queuePendingEvent("medication_taken", payload);
+        cachedPendingCount = storageManager.getPendingCount();
+
+        setBuzzer(true); delay(400); setBuzzer(false);
+
+        display.clearDisplay();
+        u8g2.setCursor(4, 18); u8g2.print("网络异常 (离线中)");
+        u8g2.setCursor(4, 36); u8g2.print("已存入本地队列");
+        u8g2.setCursor(4, 54); u8g2.print("联网后自动补传");
+        display.display();
+    }
+
+    delay(2500); // 停留 2.5 秒讓長者看清畫面
 
     currentStandbyPage = PAGE_HOME;
     lastDisplayUpdateTime = 0;
