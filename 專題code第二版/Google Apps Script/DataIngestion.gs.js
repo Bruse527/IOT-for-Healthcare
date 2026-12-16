@@ -1,5 +1,3 @@
-
-
 const DEVICE_SHEET_NAME = "Device_Data";
 
 /**
