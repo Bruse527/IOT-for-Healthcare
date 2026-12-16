@@ -39,8 +39,8 @@
 // ============================================================================
 // 02. USER CONFIGURATION
 // ============================================================================
-const char* WIFI_SSID = "Galaxy S25+ DB7E";
-const char* WIFI_PASSWORD = "ntvmtnzmqdz3me6";
+const char* WIFI_SSID = "XXXXXXXXXXXXXXXXX";
+const char* WIFI_PASSWORD = "XXXXXXXXXXXXXXXX";
 
 const char* GAS_URL =
     "https://script.google.com/macros/s/AKfycbygr6PqB0pcvNPNydvaod6PsVclK8OMXc6TIEVlajh5c8zCgYBC98gAM_9-BubWrw/exec";
@@ -477,30 +477,38 @@ void updateButton() {
     longPressEvent = false;
 
     bool reading = digitalRead(BUTTON_PIN);
+
+    // 狀態改變時重置消抖計時器
     if (reading != buttonRawState) {
         buttonDebounceTime = millis();
         buttonRawState = reading;
     }
 
+    // 超過消抖時間後確認穩態
     if (millis() - buttonDebounceTime >= BUTTON_DEBOUNCE_MS) {
         if (reading != buttonStableState) {
             buttonStableState = reading;
+
             if (buttonStableState == BUTTON_ACTIVE_STATE) {
-                // 剛按下 (變 HIGH)
+                // 剛按下瞬間
                 buttonPressStartTime = millis();
                 longPressTriggered = false;
             } else {
-                // 放開 (變 LOW)
-                if (!longPressTriggered) shortPressEvent = true;
+                // 放開瞬間：若未觸發過長按，則判定為「短按」
+                if (!longPressTriggered) {
+                    shortPressEvent = true;
+                    Serial.println("[BTN] 偵測到短按 (Short Press)");
+                }
             }
         }
     }
 
-    // 確認手指此時此刻還壓著 (HIGH) 超過 2 秒才觸發長按
-    if (reading == BUTTON_ACTIVE_STATE && buttonStableState == BUTTON_ACTIVE_STATE &&
-        !longPressTriggered && millis() - buttonPressStartTime >= BUTTON_LONG_PRESS_MS) {
+    // 檢查長按：按住不放超過 2 秒
+    if (buttonStableState == BUTTON_ACTIVE_STATE && !longPressTriggered &&
+        millis() - buttonPressStartTime >= BUTTON_LONG_PRESS_MS) {
         longPressTriggered = true;
         longPressEvent = true;
+        Serial.println("[BTN] 偵測到長按 (Long Press)");
     }
 }
 
@@ -1065,6 +1073,7 @@ void openMenuFromInterrupt() {
 }
 
 void handleStandbyButton() {
+    // 處理短按事件：切換選單或移動游標
     if (shortPressEvent) {
         shortPressEvent = false;
         lastButtonActionTime = millis();
@@ -1074,16 +1083,18 @@ void handleStandbyButton() {
         if (currentStandbyPage == PAGE_HOME) {
             currentStandbyPage = PAGE_MENU;
             menuCursor = 0;
-            Serial.printf("[Menu] 進入選單 -> %s\n", MENU_ITEMS[menuCursor]);
+            Serial.printf("[Menu] 進入選單 -> 索引 %d : %s\n", menuCursor, MENU_ITEMS[menuCursor]);
         } else if (currentStandbyPage == PAGE_MENU) {
             menuCursor = (menuCursor + 1) % MENU_ITEM_COUNT;
-            Serial.printf("[Menu] 游標移動 -> %s\n", MENU_ITEMS[menuCursor]);
+            Serial.printf("[Menu] 游標移動 -> 索引 %d : %s\n", menuCursor, MENU_ITEMS[menuCursor]);
         } else {
             currentStandbyPage = PAGE_MENU;
             Serial.println("[Menu] 返回選單");
         }
+        return;
     }
 
+    // 處理長按事件：確認執行或啟動功能
     if (longPressEvent) {
         longPressEvent = false;
         lastButtonActionTime = millis();
@@ -1091,27 +1102,35 @@ void handleStandbyButton() {
         lastDisplayUpdateTime = 0;
 
         if (currentStandbyPage == PAGE_HOME) {
+            Serial.println("[Menu] 首頁長按 -> 啟動平安測驗");
             startSafetyCheck();
         } else if (currentStandbyPage == PAGE_MENU) {
-            Serial.printf("[Menu] 執行項目 -> %s\n", MENU_ITEMS[menuCursor]);
+            Serial.printf("[Menu] 長按確認執行項目索引 %d -> %s\n", menuCursor, MENU_ITEMS[menuCursor]);
             switch (menuCursor) {
-                case 0: currentStandbyPage = PAGE_HOME; break;
-                case 1: startSafetyCheck(); break;
-                case 2: startVitalCheckOnly(); break;
-                case 3: handleMedicationCheckin(); break; 
-                case 4: currentStandbyPage = PAGE_ENV; break;
-                case 5: currentStandbyPage = PAGE_NET; break;
+                case 0: 
+                    currentStandbyPage = PAGE_HOME; 
+                    break;
+                case 1: 
+                    startSafetyCheck(); 
+                    break;
+                case 2: 
+                    startVitalCheckOnly(); 
+                    break;
+                case 3: 
+                    handleMedicationCheckin(); // 服藥打卡
+                    break;
+                case 4: 
+                    currentStandbyPage = PAGE_ENV; // 室內環境
+                    break;
+                case 5: 
+                    currentStandbyPage = PAGE_NET; // 網路狀態
+                    break;
             }
-        } else if (currentStandbyPage == PAGE_ENV) {
+        } else if (currentStandbyPage == PAGE_ENV || currentStandbyPage == PAGE_NET) {
             currentStandbyPage = PAGE_HOME;
             Serial.println("[Menu] 返回首頁");
-        } else if (currentStandbyPage == PAGE_NET) {
-            Serial.println("[Menu] 手動觸發雲端上傳與補傳");
-            setBuzzer(true); delay(100); setBuzzer(false);
-            createCloudEvent("manual_status");
-            processPendingQueue();
-            cachedPendingCount = storageManager.getPendingCount();
         }
+        return;
     }
 }
 
