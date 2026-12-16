@@ -39,8 +39,8 @@
 // ============================================================================
 // 02. USER CONFIGURATION
 // ============================================================================
-const char* WIFI_SSID = "XXXXXXXXXXXXXXXXX";
-const char* WIFI_PASSWORD = "XXXXXXXXXXXXXXXX";
+const char* WIFI_SSID = "Galaxy S25+ DB7E";
+const char* WIFI_PASSWORD = "ntvmtnzmqdz3me6";
 
 const char* GAS_URL =
     "https://script.google.com/macros/s/AKfycbygr6PqB0pcvNPNydvaod6PsVclK8OMXc6TIEVlajh5c8zCgYBC98gAM_9-BubWrw/exec";
@@ -1469,53 +1469,53 @@ void drawHomeScreen() {
     bool wifiConnected = (WiFi.status() == WL_CONNECTED);
     String currentTime = getFormattedTime(); // 取得即時時分
 
-    display.clearDisplay();
+    display.clearDisplay(); // ★ 每次繪製前強制清空緩衝區
     u8g2.setForegroundColor(WHITE);
 
-    // 頂部標題列：左側系統名稱，右側線上/離線狀態
+    // ----------------------------------------------------
+    // 1. 頂部狀態列 (Y 軸 0 ~ 13)
+    // ----------------------------------------------------
     u8g2.setFont(u8g2_font_wqy12_t_gb2312a);
-    u8g2.setCursor(0, 11);
-    u8g2.print("智慧照护系统");
+    u8g2.setCursor(0, 10);
+    u8g2.print("智慧照护");
 
-    u8g2.setCursor(74, 11);
+    u8g2.setCursor(56, 10);
     u8g2.printf("%s Q:%d", wifiConnected ? "在线" : "离线", cachedPendingCount);
-    display.drawFastHLine(0, 14, 128, WHITE);
+    display.drawFastHLine(0, 13, 128, WHITE); // 分隔線
 
-    // 中段左側：超大字體顯示當前時間 (如 12:30)
+    // ----------------------------------------------------
+    // 2. 中段左側：當前時間 (Y 軸 16 ~ 48)
+    // ----------------------------------------------------
     u8g2.setFont(u8g2_font_wqy12_t_gb2312a);
-    u8g2.setCursor(2, 28);
+    u8g2.setCursor(2, 24);
     u8g2.print("当前时间");
 
     u8g2.setFont(u8g2_font_helvB18_tr);
-    u8g2.setCursor(2, 49);
+    u8g2.setCursor(2, 47);
     u8g2.print(currentTime);
 
-    // 中段右側：顯示室溫與濕度
+    // ----------------------------------------------------
+    // 3. 中段右側：室溫與濕度 (Y 軸 16 ~ 48)
+    // ----------------------------------------------------
     u8g2.setFont(u8g2_font_wqy12_t_gb2312a);
-    u8g2.setCursor(72, 28);
+    u8g2.setCursor(70, 26);
     if (!isnan(latestTempC)) u8g2.printf("室温:%.1fC", latestTempC);
     else u8g2.print("室温:--.-C");
 
-    u8g2.setCursor(72, 45);
+    u8g2.setCursor(70, 44);
     if (!isnan(latestHumidity)) u8g2.printf("湿度:%.0f%%", latestHumidity);
     else u8g2.print("湿度:--%");
 
-    // 下段：超音波距離偵測
-    u8g2.setCursor(2, 59);
-    if (latestDistanceCm > 0) {
-        u8g2.printf("光:%d 距:%ldcm", latestLightRaw, latestDistanceCm);
-    } else {
-        u8g2.printf("光:%d 距:--", latestLightRaw);
-    }
-
-    // 底部狀態 / 警報列
-    display.drawFastHLine(0, 51, 128, WHITE);
+    // ----------------------------------------------------
+    // 4. 底部提示列 (Y 軸 52 ~ 64)
+    // ----------------------------------------------------
+    display.drawFastHLine(0, 51, 128, WHITE); // 底部隔線
     u8g2.setFont(u8g2_font_wqy12_t_gb2312a);
 
     if (temperatureAlert) {
         display.fillRect(0, 52, 128, 12, WHITE);
         u8g2.setForegroundColor(BLACK);
-        u8g2.setCursor(20, 62);
+        u8g2.setCursor(18, 62);
         u8g2.print("! 室内高温警报 !");
         u8g2.setForegroundColor(WHITE);
     } else if (presenceCooldownActive) {
@@ -1526,7 +1526,7 @@ void drawHomeScreen() {
         u8g2.print("短按选单 长按测验");
     }
 
-    display.display();
+    display.display(); // 統一推送畫面
 }
 
 void drawMenuScreen() {
