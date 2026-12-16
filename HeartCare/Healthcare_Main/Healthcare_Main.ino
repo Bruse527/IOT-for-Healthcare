@@ -544,15 +544,14 @@ bool readMax30100Vitals(float& hrOut, float& spo2Out) {
     float hr = pox.getHeartRate();
     float spo2 = pox.getSpO2();
 
-    // 寬容範圍：心率 45~200，血氧 80~100
-    if (hr >= 45.0 && hr <= 200.0 && spo2 >= 80.0 && spo2 <= 100.0) {
+    // 寬容範圍：心率 40~220，血氧放寬至 70~100 (避免剛放上去時被嚴格條件濾掉)
+    if (hr >= 40.0 && hr <= 220.0 && spo2 >= 70.0 && spo2 <= 100.0) {
         hrOut = hr;
         spo2Out = spo2;
         return true;
     }
     return false;
 }
-
 // ============================================================================
 // 16 & 17. OLED DRAWING & U8G2 中文顯示函數 (使用 gb2312a 精簡字庫)
 // ============================================================================
@@ -1888,11 +1887,10 @@ void setup() {
 
     poxReady = pox.begin();
     if (poxReady) {
-        // 改為 14.2mA (避免 24mA 導致光電晶體過飽和)
-        pox.setIRLedCurrent(MAX30100_LED_CURR_14_2MA);
-        // 註冊心跳跳動通知
+        // 正確的常數名稱為 MAX30100_LED_CURR_50MA (沒有中間的小數點底線)
+        pox.setIRLedCurrent(MAX30100_LED_CURR_50MA);
         pox.setOnBeatDetectedCallback(onBeatDetected);
-        Serial.println("[MAX30100] 初始化成功 (已註冊脈搏回呼)");
+        Serial.println("[MAX30100] 初始化成功 (已將 LED 電流調至 50mA)");
     } else {
         Serial.println("[MAX30100] 初始化失敗");
     }
