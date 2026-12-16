@@ -822,48 +822,44 @@ function testMedicationTaken() {
   });
 }
 function createHeartRateChart() {
+  const sheet = SpreadsheetApp.openById(SHEET_ID).getSheetByName("SensorDataLog");
+  if (!sheet) return "";
 
-  const ss =
-    SpreadsheetApp.openById(SHEET_ID);
-
-  const sheet =
-    ss.getSheetByName("SensorDataLog");
-
-  const values =
-    sheet.getDataRange().getValues();
-
+  const values = sheet.getDataRange().getValues();
   const labels = [];
   const hr = [];
+  const spo2 = [];
 
-  const start =
-    Math.max(1, values.length - 20);
-
-  for (let i = start; i < values.length; i++) {
-
-    labels.push(
-      Utilities.formatDate(
-        new Date(values[i][0]),
-        Session.getScriptTimeZone(),
-        "HH:mm"
-      )
-    );
-
-    hr.push(values[i][2]); // HR欄
+  // 只抓有效心率 (> 0) 的最近 15 筆數據
+  for (let i = 1; i < values.length; i++) {
+    const hrVal = Number(values[i][2] || 0);
+    const spo2Val = Number(values[i][3] || 0);
+    if (hrVal > 0) {
+      labels.push(Utilities.formatDate(new Date(values[i][0]), "GMT+8", "MM/dd HH:mm"));
+      hr.push(Math.round(hrVal));
+      spo2.push(spo2Val > 0 ? Math.round(spo2Val) : null);
+    }
   }
+
+  if (hr.length === 0) return "";
+
+  const recentLabels = labels.slice(-15);
+  const recentHr = hr.slice(-15);
+  const recentSpo2 = spo2.slice(-15);
 
   const chart = {
     type: "line",
     data: {
-      labels: labels,
-      datasets: [{
-        label: "Heart Rate",
-        data: hr,
-        borderColor: "red",
-        fill: false
-      }]
+      labels: recentLabels,
+      datasets: [
+        { label: "HR (BPM)", data: recentHr, borderColor: "#FF4D4D", fill: false },
+        { label: "SpO2 (%)", data: recentSpo2, borderColor: "#3399FF", fill: false }
+      ]
+    },
+    options: {
+      title: { display: true, text: "HeartCare 近期心率與血氧趨勢" }
     }
   };
 
-  return "https://quickchart.io/chart?c=" +
-         encodeURIComponent(JSON.stringify(chart));
-} 
+  return "https://quickchart.io/chart?w=600&h=350&bkg=white&c=" + encodeURIComponent(JSON.stringify(chart));
+}
