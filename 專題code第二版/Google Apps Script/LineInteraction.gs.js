@@ -221,8 +221,8 @@ function handleGetHistoricalHR(replyToken, args) {
 
     const hrs = records.map(r => r.heartRate);
     const avgHr = (hrs.reduce((a, b) => a + b, 0) / hrs.length).toFixed(1);
-    const maxHr = Math.max(...hrs);
-    const minHr = Math.min(...hrs);
+    const maxHr = Math.max(...hrs).toFixed(1);
+    const minHr = Math.min(...hrs).toFixed(1);
 
     const spo2s = records.map(r => r.spo2).filter(v => v > 0);
     const avgSpo2 = spo2s.length ? (spo2s.reduce((a, b) => a + b, 0) / spo2s.length).toFixed(1) : "N/A";
@@ -230,37 +230,32 @@ function handleGetHistoricalHR(replyToken, args) {
     const textMessage =
       `📈【健康紀錄分析 (${rangeLabel})】\n\n` +
       `📊 有效筆數：${records.length} 筆\n` +
-      `❤️ 平均心率：${avgHr} BPM (最高 ${maxHr} / 最低 ${minHr})\n` +
-      `🩸 平均血氧：${avgSpo2}%\n\n` +
-      `👇 近期心率趨勢圖表：`;
+      `❤️ 平均心率：${avgHr} BPM\n` +
+      `🔺 最高 / 最低心率：${maxHr} / ${minHr} BPM\n` +
+      `🩸 平均血氧：${avgSpo2}%`;
 
-    // 呼叫 Code.gs 中的 QuickChart 產生器
     const chartUrl = createHeartRateChart();
 
+    const messages = [{ type: "text", text: textMessage }];
     if (chartUrl) {
-      // 同時發送統計文字與折線圖圖片給 LINE
-      const url = "https://api.line.me/v2/bot/message/reply";
-      const payload = {
-        replyToken: replyToken,
-        messages: [
-          { type: "text", text: textMessage },
-          { type: "image", originalContentUrl: chartUrl, previewImageUrl: chartUrl }
-        ]
-      };
-
-      UrlFetchApp.fetch(url, {
-        method: "post",
-        contentType: "application/json",
-        headers: { Authorization: "Bearer " + LINE_CHANNEL_ACCESS_TOKEN },
-        payload: JSON.stringify(payload),
-        muteHttpExceptions: true
+      messages.push({
+        type: "image",
+        originalContentUrl: chartUrl,
+        previewImageUrl: chartUrl
       });
-    } else {
-      replyToLine(replyToken, textMessage);
     }
 
+    const res = UrlFetchApp.fetch("https://api.line.me/v2/bot/message/reply", {
+      method: "post",
+      contentType: "application/json",
+      headers: { Authorization: "Bearer " + LINE_CHANNEL_ACCESS_TOKEN },
+      payload: JSON.stringify({ replyToken: replyToken, messages: messages }),
+      muteHttpExceptions: true
+    });
+    Logger.log("LINE Chart Reply: " + res.getContentText());
+
   } catch (e) {
-    replyToLine(replyToken, "⚠️ 歷史查詢失敗 (格式請用 YYYY-MM-DD)：" + e.toString());
+    replyToLine(replyToken, "⚠️ 歷史查詢失敗：" + e.toString());
   }
 }
 
