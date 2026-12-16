@@ -1,8 +1,3 @@
-/**
- * @OnlyCurrentDoc
- * GAS LINE 交互模組：處理 LINE Webhook 指令與關鍵字回覆。
- */
-
 function replyToLine(replyToken, messageText) {
   const url = "https://api.line.me/v2/bot/message/reply";
   const payload = {
@@ -143,7 +138,7 @@ function handleLineWebhook(json) {
 }
 
 // ===================================================
-// 真實業務邏輯實現
+// 邏輯實現
 // ===================================================
 
 function handleGetLatestStatus(replyToken) {
@@ -232,14 +227,38 @@ function handleGetHistoricalHR(replyToken, args) {
     const spo2s = records.map(r => r.spo2).filter(v => v > 0);
     const avgSpo2 = spo2s.length ? (spo2s.reduce((a, b) => a + b, 0) / spo2s.length).toFixed(1) : "N/A";
 
-    const message =
+    const textMessage =
       `📈【健康紀錄分析 (${rangeLabel})】\n\n` +
       `📊 有效筆數：${records.length} 筆\n` +
-      `❤️ 平均心率：${avgHr} BPM\n` +
-      `🔺 最高 / 最低心率：${maxHr} / ${minHr} BPM\n` +
-      `🩸 平均血氧：${avgSpo2}%`;
+      `❤️ 平均心率：${avgHr} BPM (最高 ${maxHr} / 最低 ${minHr})\n` +
+      `🩸 平均血氧：${avgSpo2}%\n\n` +
+      `👇 近期心率趨勢圖表：`;
 
-    replyToLine(replyToken, message);
+    // 呼叫 Code.gs 中的 QuickChart 產生器
+    const chartUrl = createHeartRateChart();
+
+    if (chartUrl) {
+      // 同時發送統計文字與折線圖圖片給 LINE
+      const url = "https://api.line.me/v2/bot/message/reply";
+      const payload = {
+        replyToken: replyToken,
+        messages: [
+          { type: "text", text: textMessage },
+          { type: "image", originalContentUrl: chartUrl, previewImageUrl: chartUrl }
+        ]
+      };
+
+      UrlFetchApp.fetch(url, {
+        method: "post",
+        contentType: "application/json",
+        headers: { Authorization: "Bearer " + LINE_CHANNEL_ACCESS_TOKEN },
+        payload: JSON.stringify(payload),
+        muteHttpExceptions: true
+      });
+    } else {
+      replyToLine(replyToken, textMessage);
+    }
+
   } catch (e) {
     replyToLine(replyToken, "⚠️ 歷史查詢失敗 (格式請用 YYYY-MM-DD)：" + e.toString());
   }
@@ -354,4 +373,29 @@ function handleGetDailyIntake(replyToken) {
   } catch (e) {
     replyToLine(replyToken, "⚠️ 今日紀錄查詢失敗：" + e.toString());
   }
+}
+function replyImageToLine(replyToken, imageUrl) {
+
+  const url =
+    "https://api.line.me/v2/bot/message/reply";
+
+  const payload = {
+    replyToken: replyToken,
+    messages: [{
+      type: "image",
+      originalContentUrl: imageUrl,
+      previewImageUrl: imageUrl
+    }]
+  };
+
+  UrlFetchApp.fetch(url, {
+    method: "post",
+    contentType: "application/json",
+    headers: {
+      Authorization:
+        "Bearer " +
+        LINE_CHANNEL_ACCESS_TOKEN
+    },
+    payload: JSON.stringify(payload)
+  });
 }
