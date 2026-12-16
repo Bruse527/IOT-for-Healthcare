@@ -44,7 +44,7 @@ const char* WIFI_SSID = "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX";
 const char* WIFI_PASSWORD = "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX";
 
 const char* GAS_URL =
-    "https://script.google.com/macros/s/AKfycbzaONYjx-l6aPnxj0OLxweQ3roGNDXS4ciMZk9Ds1Q7FJP38SEC42tP2wOMpzKTAebe/exec";
+    "https://script.google.com/macros/s/AKfycbyfLJUPyM3F6tgp1fny9in_Nz3wWIa0ZO7GiT1mh4Uek53KhhiGSXQCnHKiIsf1zj7M/exec";
 
 const bool CLOUD_ENABLED = true;
 
