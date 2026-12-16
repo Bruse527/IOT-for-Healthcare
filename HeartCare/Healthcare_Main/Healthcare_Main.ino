@@ -40,8 +40,8 @@
 // ============================================================================
 // 02. USER CONFIGURATION
 // ============================================================================
-const char* WIFI_SSID = "Galaxy S25+ DB7E";
-const char* WIFI_PASSWORD = "ntvmtnzmqdz3me6";
+const char* WIFI_SSID = "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXx";
+const char* WIFI_PASSWORD = "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX";
 
 const char* GAS_URL =
     "https://script.google.com/macros/s/AKfycbygr6PqB0pcvNPNydvaod6PsVclK8OMXc6TIEVlajh5c8zCgYBC98gAM_9-BubWrw/exec";
