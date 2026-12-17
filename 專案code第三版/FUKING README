@@ -1,1 +1,1 @@
- Go to Arduino IDE->file->偏好設定->sketchbook位置，把我傳的那四個檔覆蓋原本的檔
+ Go to Arduino IDE->file->偏好設定->sketchbook位置->libraries->MAX30100lib->src，把我傳的那四個檔覆蓋原本的檔
